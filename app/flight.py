@@ -106,7 +106,8 @@ def _contour(hole: dict, x: float, y: float) -> float:
     tee_d = math.hypot(x - tee[0], y - tee[1])
     fade = min(max(0.0, (basket_d - 16.0) / 22.0), max(0.0, (tee_d - 18.0) / 24.0), 1.0)
     roll = math.sin(x * 0.05 + number) * 0.9 + math.cos(y * 0.034 + number * 0.4) * 0.7
-    return roll * fade
+    relief = float(hole.get("relief") or 1.0)
+    return roll * fade * relief
 
 
 def _yaw_velocity(vx: float, vy: float, yaw: float, dt: float) -> tuple[float, float]:

@@ -311,12 +311,14 @@ def test_the_leaderboard_ranks_saved_rounds_and_names_aces(client):
     assert [row["place"] for row in body["rounds"]] == [1, 2, 3]
     assert body["rounds"][0]["player"] == "Ada"
     assert body["rounds"][0]["score"] == 52
+    assert body["rounds"][0]["course"] == "Pine Bend"
     assert body["aces"] == [{
         "player_id": ada,
         "player": "Ada",
         "round_id": ace_round,
         "hole": HOLES[0]["number"],
         "hole_name": HOLES[0]["name"],
+        "course": "Pine Bend",
     }]
     card = client.get(f"/api/rounds/{ace_round}/card", params={"player_id": ada})
     assert card.status_code == 200
@@ -324,3 +326,69 @@ def test_the_leaderboard_ranks_saved_rounds_and_names_aces(client):
     script = client.get("/static/js/app.js").text
     assert 'id="board"' in script
     assert "/api/leaderboard" in script
+    assert "data-course" in script
+    assert "Tee off" in script
+
+
+def test_stone_crown_is_a_mountain_course_and_old_rounds_stay_pine_bend(client):
+    import json
+    import sqlite3
+
+    from sqlalchemy import select
+
+    from app.database import SessionLocal, ensure_round_courses, upgrade_rounds
+    from app.models import Round
+
+    courses = client.get("/api/courses")
+    assert courses.status_code == 200
+    by_id = {course["id"]: course for course in courses.json()}
+    assert by_id["pine-bend"]["name"] == "Pine Bend"
+    assert by_id["pine-bend"]["par"] == 61
+    assert by_id["stone-crown"]["name"] == "Stone Crown"
+    assert by_id["stone-crown"]["terrain"] == "mountain"
+    assert by_id["stone-crown"]["holes"] == 18
+
+    ada = client.post("/api/players", json={"name": "Ada"}).json()["id"]
+    refused = client.post("/api/rounds", json={"player_id": ada, "course": "nowhere"})
+    assert refused.status_code == 400
+    started = client.post("/api/rounds", json={"player_id": ada, "course": "stone-crown"})
+    assert started.status_code == 201
+    view = started.json()["view"]
+    assert view["course"]["name"] == "Stone Crown"
+    assert view["hole"]["name"] == "Trailhead"
+    assert view["hole"]["terrain"] == "mountain"
+    assert view["par_total"] == by_id["stone-crown"]["par"]
+    assert max(hill[2] for hill in view["hole"]["hills"]) >= 3
+    resumed = client.post("/api/rounds", json={"player_id": ada, "course": "pine-bend"})
+    assert resumed.json()["resumed"] is True
+    assert resumed.json()["view"]["course"]["id"] == "stone-crown"
+
+    db = SessionLocal()
+    record = db.scalars(select(Round).where(Round.player_id == ada)).first()
+    state = json.loads(record.state_json)
+    state.pop("course", None)
+    record.state_json = json.dumps(state)
+    record.course = ""
+    record.status = "carded"
+    record.score = 70
+    record.to_par = 9
+    db.commit()
+    db.close()
+    memory = sqlite3.connect(":memory:")
+    memory.execute("CREATE TABLE rounds (id INTEGER PRIMARY KEY, state_json TEXT)")
+    memory.execute("INSERT INTO rounds (state_json) VALUES (?)", ('{"status":"carded","scores":[3]}',))
+    upgrade_rounds(memory)
+    memory.commit()
+    stored_course, stored_state = memory.execute("SELECT course, state_json FROM rounds").fetchone()
+    assert stored_course == "pine-bend"
+    assert json.loads(stored_state)["course"] == "pine-bend"
+    memory.close()
+
+    ensure_round_courses()
+    listed = client.get(f"/api/players/{ada}/rounds").json()["rounds"]
+    assert listed[0]["course"] == "Pine Bend"
+    board = client.get("/api/leaderboard").json()
+    assert board["rounds"][0]["course"] == "Pine Bend"
+    script = client.get("/static/js/app.js").text
+    assert "round.course" in script
+    assert "ace.course" in script

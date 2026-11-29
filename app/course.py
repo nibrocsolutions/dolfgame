@@ -27,6 +27,7 @@ def _hole(**kwargs) -> dict:
         "fairway": (),
         "elevation": 0.0,
         "wind": (0.0, 0.0),
+        "rocks": (),
     }
     hole.update(kwargs)
     hole["length"] = _length(hole)
@@ -479,9 +480,116 @@ assert len(HOLES) == COURSE_HOLES
 PAR_TOTAL = sum(hole["par"] for hole in HOLES)
 
 
-def hole_by_index(index: int) -> dict:
-    return HOLES[index]
-
-
 def feet(meters: float) -> int:
     return int(round(meters * 3.280839895))
+
+
+def _axis(hole: dict):
+    tee, basket = hole["tee"], hole["basket"]
+    dx, dy = basket[0] - tee[0], basket[1] - tee[1]
+    span = math.hypot(dx, dy) or 1.0
+    fx, fy = dx / span, dy / span
+    return tee, span, fx, fy, fy, -fx
+
+
+def lay_mountain(hole: dict) -> None:
+    """Ridges and stone. Uphill holes put a rise on the line. A drop stays open."""
+    tee, span, fx, fy, rx, ry = _axis(hole)
+    number = int(hole["number"])
+    hole["terrain"] = "mountain"
+    hole["relief"] = 2.4
+    bias = {
+        1: -0.2, 2: 0.18, 3: 0.3, 4: -0.36, 5: 0.22, 6: -0.16,
+        7: 0.28, 8: -0.24, 9: 0.36, 10: -0.14, 11: 0.26, 12: -0.32,
+        13: 0.12, 14: -0.3, 15: 0.2, 16: -0.22, 17: 0.16, 18: -0.34,
+    }
+    hole["look_bias"] = bias.get(number, 0.18)
+    scale = float(hole.get("ridge") or 1.0)
+    trees = list(hole["trees"])
+    bushes: list[tuple[float, float, float]] = []
+    hills: list[tuple[float, float, float, float]] = []
+    rocks: list[tuple[float, float, float]] = list(hole.get("rocks") or ())
+
+    def at(distance: float, lateral: float) -> tuple[float, float]:
+        return tee[0] + fx * distance + rx * lateral, tee[1] + fy * distance + ry * lateral
+
+    distance = 20.0
+    while distance < span - 14 and len(trees) < 14:
+        lateral = 13.5 if (int(distance) + number) % 2 == 0 else -14.5
+        x, y = at(distance, lateral)
+        if not _wet(hole, x, y) and _segment_distance(hole["tee"], hole["basket"], x, y) >= 4:
+            trees.append((round(x, 1), round(y, 1), 2.2))
+        distance += 28.0
+    if number in (4, 9, 18):
+        along = span * 0.48
+        trees.append((round(tee[0] + fx * along, 1), round(tee[1] + fy * along, 1), 2.6))
+
+    elevation = float(hole["elevation"])
+    if elevation >= 5:
+        centers = ((0.4, 6.4), (0.66, 5.2))
+    elif elevation <= -5:
+        centers = ()
+    else:
+        centers = ((0.5, 3.6),)
+    for along, rise in centers:
+        x, y = at(span * along, 1.4 if number % 2 else -1.4)
+        if _wet(hole, x, y):
+            continue
+        hills.append((round(x, 1), round(y, 1), round(rise * scale, 2), 18.0))
+    for along, lateral in ((0.3, 12.0), (0.52, -13.0), (0.74, 11.0)):
+        x, y = at(span * along, lateral if number % 2 else -lateral)
+        if _wet(hole, x, y):
+            continue
+        hills.append((round(x, 1), round(y, 1), round(3.4 * scale, 2), 14.0))
+    stone = 24.0
+    while stone < span - 12 and len(rocks) < 8:
+        lateral = 10.5 if (int(stone) + number) % 2 else -11.5
+        x, y = at(stone, lateral)
+        if not _wet(hole, x, y):
+            rocks.append((round(x, 1), round(y, 1), 1.35))
+        stone += 30.0
+    brush = 22.0
+    while brush < span - 16 and len(bushes) < 5:
+        lateral = -8.5 if int(brush) % 2 else 9.5
+        x, y = at(brush, lateral)
+        if not _wet(hole, x, y):
+            bushes.append((round(x, 1), round(y, 1), 1.15))
+        brush += 34.0
+    hole["trees"] = tuple(trees)
+    hole["bushes"] = tuple(bushes)
+    hole["hills"] = tuple(hills)
+    hole["rocks"] = tuple(rocks)
+
+
+PINE = {
+    "id": "pine-bend",
+    "name": COURSE_NAME,
+    "terrain": "park",
+    "holes": HOLES,
+    "par": PAR_TOTAL,
+}
+
+_COURSES: dict[str, dict] | None = None
+
+
+def all_courses() -> dict[str, dict]:
+    global _COURSES
+    if _COURSES is None:
+        from app.mountain import STONE_CROWN
+
+        _COURSES = {
+            "pine-bend": PINE,
+            "stone-crown": STONE_CROWN,
+        }
+    return _COURSES
+
+
+def course_by_id(course_id: str | None) -> dict:
+    courses = all_courses()
+    if isinstance(course_id, str) and course_id in courses:
+        return courses[course_id]
+    return courses["pine-bend"]
+
+
+def hole_by_index(index: int, course_id: str | None = None) -> dict:
+    return course_by_id(course_id)["holes"][index]

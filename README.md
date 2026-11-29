@@ -1,6 +1,6 @@
 # Chainline
 
-Eighteen holes at Pine Bend. You pick a disc, aim, and throw. Putter, midrange, or driver, on every lie, until the round is on the card.
+Eighteen holes at Pine Bend, or eighteen more at Stone Crown. You pick a disc, aim, and throw. Putter, midrange, or driver, on every lie, until the round is on the card.
 
 It is a fan-made phone game. The molds are real Innova and MVP discs, with the flight numbers from their sites. It is not their game, and it is not affiliated with [Innova](https://www.innovadiscs.com/) or [MVP Disc Sports](https://mvpdiscsports.com/). Nothing is loaded from those sites. The pictures and the sounds are drawn for this page.
 
@@ -40,6 +40,7 @@ docker compose down
 
 - Pick a name. The phone remembers it. Each name has its own card: rounds, best score, aces.
 - Play Pine Bend, a fixed 18-hole course. Par 61. The holes are not copies of one fairway. There is a tunnel, a creek carry, an island, a dogleg, an uphill, a downhill with a road, and a par 5 to close.
+- Or play Stone Crown. Par 62. The ground is mountain: ridges on the climbs, scree and gullies, and a drop that falls away from the tee. A saved round keeps the course it was played on. The leaderboard names that course.
 - Choose a disc from the menu before each throw. The bag mixes Innova and MVP putters, midranges, and drivers.
 - Throw right-hand backhand. Hyzer finishes left. Anhyzer finishes right. Flat lets the disc fly its own numbers. Wind and elevation are part of the hole.
 - Water and out of bounds cost the throw plus one penalty, and you throw again from the same lie. At par + 4 the hole is picked up.
@@ -77,10 +78,11 @@ pytest
 | GET | `/api/health` | Health check |
 | GET, POST | `/api/players` | Find a player by name, or add one |
 | PATCH, DELETE | `/api/players/{id}` | Rename or remove a player |
-| GET | `/api/home?player_id=` | Record, bag, and the round in progress |
-| GET | `/api/players/{id}/rounds` | That player's rounds |
-| GET | `/api/leaderboard` | Best saved rounds, and who aced a hole |
-| POST | `/api/rounds` | Resume, or start a round (`fresh`) |
+| GET | `/api/courses` | Pine Bend and Stone Crown |
+| GET | `/api/home?player_id=` | Record, bag, courses, and the round in progress |
+| GET | `/api/players/{id}/rounds` | That player's saved rounds, with the course name |
+| GET | `/api/leaderboard` | Best saved rounds, the course, and who aced a hole |
+| POST | `/api/rounds` | Resume, or start a round (`fresh`, `course`) |
 | GET | `/api/rounds/{id}?player_id=` | The current hole |
 | GET | `/api/rounds/{id}/card?player_id=` | That round's card |
 | POST | `/api/rounds/{id}/resolve?player_id=` | Save a finished card |
@@ -120,6 +122,7 @@ The socket expects JSON: `aim` is `[x, y]` from -1 to 1, the way the castle stic
 │   ├── main.py
 │   ├── flight.py
 │   ├── course.py
+│   ├── mountain.py
 │   ├── game.py
 │   ├── api/routes.py
 │   └── static/

@@ -1,7 +1,7 @@
 {
   "name": "Chainline",
   "short_name": "Chainline",
-  "description": "Eighteen holes at Pine Bend. Aim and throw.",
+  "description": "Eighteen holes at Pine Bend or Stone Crown. Aim and throw.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#144d2c",
