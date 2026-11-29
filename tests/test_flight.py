@@ -2,7 +2,7 @@ import math
 
 from app.course import HOLES
 from app.discs import BAG, DISCS
-from app.flight import TRUNK_RADIUS, _tree_hit, simulate, travel
+from app.flight import TRUNK_RADIUS, _tree_hit, ground_height, simulate, travel
 
 
 def test_a_driver_outruns_a_mid_and_a_putter():
@@ -55,6 +55,23 @@ def test_the_bag_mixes_innova_and_mvp():
     assert sum(1 for disc in BAG if disc.kind == "putter" and disc.brand == "MVP") >= 2
     assert sum(1 for disc in BAG if disc.kind == "driver" and disc.brand == "Innova") >= 4
     assert sum(1 for disc in BAG if disc.kind == "driver" and disc.brand == "MVP") >= 4
+
+
+def test_a_throw_carries_on_the_mountain():
+    from app.course import all_courses
+
+    crown = all_courses()["stone-crown"]["holes"]
+    for hole in crown:
+        assert hole["flight_scale"] < 1
+        assert hole["elevation"] == 0 or abs(hole["elevation"]) >= 3
+        tee, basket = hole["tee"], hole["basket"]
+        angle = math.atan2(basket[1] - tee[1], basket[0] - tee[0])
+        for name, power, minimum in (("destroyer", 1.0, 70), ("mako3", 0.5, 40)):
+            shot = simulate(DISCS[name], tee, angle, power, "flat", hole)
+            flown = math.hypot(shot["x"] - tee[0], shot["y"] - tee[1])
+            assert flown > minimum, hole["name"]
+            for x, y, z in shot["samples"]:
+                assert z >= ground_height(hole, x, y) - 0.05
 
 
 def test_the_opening_throw_is_not_cut_short():

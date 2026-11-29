@@ -498,6 +498,8 @@ def lay_mountain(hole: dict) -> None:
     number = int(hole["number"])
     hole["terrain"] = "mountain"
     hole["relief"] = 2.4
+    # The drawn ridges stay tall. Flight meets a fifth of that, so a throw can carry.
+    hole["flight_scale"] = 0.2
     bias = {
         1: -0.2, 2: 0.18, 3: 0.3, 4: -0.36, 5: 0.22, 6: -0.16,
         7: 0.28, 8: -0.24, 9: 0.36, 10: -0.14, 11: 0.26, 12: -0.32,
