@@ -326,7 +326,7 @@ def test_the_leaderboard_ranks_saved_rounds_and_names_aces(client):
     script = client.get("/static/js/app.js").text
     assert 'id="board"' in script
     assert "/api/leaderboard" in script
-    assert "data-course" in script
+    assert 'id="course-pick"' in script
     assert "Tee off" in script
 
 

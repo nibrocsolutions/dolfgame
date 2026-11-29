@@ -1,6 +1,7 @@
 const app = document.querySelector("#app");
 const PLAYER_KEY = "chainline-player";
 const SOUND_KEY = "chainline-sound";
+const COURSE_KEY = "chainline-course";
 
 let playerId = null;
 let home = null;
@@ -526,6 +527,8 @@ function renderHome() {
   const player = home.player;
   const active = home.active;
   const courses = home.courses && home.courses.length ? home.courses : [home.course];
+  const remembered = localStorage.getItem(COURSE_KEY);
+  const picked = courses.some((course) => course.id === remembered) ? remembered : courses[0].id;
   const best = player.best_label || "—";
   const molds = home.bag.map((disc) => `
     <span class="mold"><i class="swatch" style="background:${esc(disc.color)}"></i>${esc(disc.name)} <span class="brand">${esc(disc.brand)}</span></span>
@@ -544,10 +547,14 @@ function renderHome() {
           <div><strong>${player.aces}</strong><span>Aces</span></div>
         </div>
         <div class="stack" style="margin-top:14px">
-          ${active ? `<button class="primary" id="go" type="button">Resume hole ${active.hole} · ${esc(active.course || "")}</button>` : ""}
-          ${courses.map((course, index) => `
-            <button class="${active || index ? "" : "primary"}" type="button" data-course="${esc(course.id)}">${active ? "New round" : "Tee off"} · ${esc(course.name)}</button>
-          `).join("")}
+          <label class="course-label" for="course-pick">Course</label>
+          <select id="course-pick">
+            ${courses.map((course) => `
+              <option value="${esc(course.id)}" ${course.id === picked ? "selected" : ""}>${esc(course.name)} · Par ${course.par}</option>
+            `).join("")}
+          </select>
+          ${active ? `<button class="primary" id="go" type="button">Resume hole ${active.hole} · ${esc(active.course || "")}</button>` : `<button class="primary" id="go" type="button">Tee off</button>`}
+          ${active ? `<button id="fresh" type="button">New round</button>` : ""}
           <button id="board" type="button">Leaderboard</button>
         </div>
       </div>
@@ -570,11 +577,16 @@ function renderHome() {
   app.querySelector("#board").addEventListener("click", () => {
     showLeaderboard().catch(() => {});
   });
+  const coursePick = app.querySelector("#course-pick");
+  const chosenCourse = () => {
+    localStorage.setItem(COURSE_KEY, coursePick.value);
+    return coursePick.value;
+  };
+  coursePick.addEventListener("change", chosenCourse);
   const go = app.querySelector("#go");
-  if (go) go.addEventListener("click", () => startRound(false));
-  app.querySelectorAll("[data-course]").forEach((button) => {
-    button.addEventListener("click", () => startRound(Boolean(active), button.dataset.course));
-  });
+  if (go) go.addEventListener("click", () => startRound(false, active ? undefined : chosenCourse()));
+  const fresh = app.querySelector("#fresh");
+  if (fresh) fresh.addEventListener("click", () => startRound(true, chosenCourse()));
   app.querySelector("#sound").addEventListener("click", () => {
     soundOn = !soundOn;
     localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0");
