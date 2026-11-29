@@ -76,7 +76,7 @@ def zone(hole: dict, x: float, y: float) -> str:
     return "safe"
 
 
-def ground_height(hole: dict, x: float, y: float) -> float:
+def ground_height(hole: dict, x: float, y: float, scale: float = 1.0) -> float:
     tee = hole["tee"]
     basket = hole["basket"]
     dx = basket[0] - tee[0]
@@ -94,7 +94,9 @@ def ground_height(hole: dict, x: float, y: float) -> float:
         d = math.hypot(x - hx, y - hy) / radius
         if d < 1.0:
             height += float(rise) * (1.0 - d * d)
-    return height
+    # The picture can be a real mountain. The disc meets a gentler copy of that
+    # ground, or a throw dies on the slope a few meters from the tee.
+    return height * float(scale)
 
 
 def _contour(hole: dict, x: float, y: float) -> float:
@@ -128,18 +130,25 @@ def simulate(
 ) -> dict:
     power = clamp(power, 0.05, 1.0)
     loft = clamp(loft, 0.25, 1.0)
+    scale = float(hole.get("flight_scale") or 1.0)
     hyzer = {"anhyzer": -1.0, "flat": 0.0, "hyzer": 1.0}.get(release, 0.0)
     launch = (19.6 + disc.speed * 0.98) * (0.50 + 0.50 * power)
     vx = math.cos(angle) * launch
     vy = math.sin(angle) * launch
     vz = (2.2 + power * 0.65) * loft
     x, y = float(origin[0]), float(origin[1])
-    z = ground_height(hole, x, y) + 1.5
+
+    def pictured(px: float, py: float, pz: float) -> float:
+        if scale == 1.0:
+            return pz
+        return ground_height(hole, px, py) + (pz - ground_height(hole, px, py, scale=scale))
+
+    z = ground_height(hole, x, y, scale=scale) + 1.5
     turn = disc.turn + hyzer * 1.25
     fade = max(0.0, disc.fade + hyzer * 1.55)
     wind = hole.get("wind") or (0.0, 0.0)
     trees = hole.get("trees") or ()
-    samples = [[round(x, 2), round(y, 2), round(z, 2)]]
+    samples = [[round(x, 2), round(y, 2), round(pictured(x, y, z), 2)]]
     events: list[dict] = []
     hit_tree = False
     result = "safe"
@@ -147,7 +156,7 @@ def simulate(
     crashed = False
     for step in range(700):
         spd = math.hypot(vx, vy)
-        ground = ground_height(hole, x, y)
+        ground = ground_height(hole, x, y, scale=scale)
         high = clamp((spd - launch * 0.60) / (launch * 0.25), 0.0, 1.0)
         low = clamp((launch * 0.88 - spd) / (launch * 0.38), 0.0, 1.0)
         yaw = (-turn) * high * 0.12 - fade * low * 0.28
@@ -180,26 +189,26 @@ def simulate(
                 events.append({"t": round(t, 3), "kind": "tree"})
         basket = hole["basket"]
         if step > 4 and math.hypot(x - basket[0], y - basket[1]) <= 1.25:
-            height = z - ground_height(hole, basket[0], basket[1])
+            height = z - ground_height(hole, basket[0], basket[1], scale=scale)
             if 0.75 <= height <= 2.55 and vz < 7:
                 x, y = float(basket[0]), float(basket[1])
-                z = ground_height(hole, x, y) + 1.3
+                z = ground_height(hole, x, y, scale=scale) + 1.3
                 result = "chains"
                 events.append({"t": round(t, 3), "kind": "chains"})
-                samples.append([round(x, 2), round(y, 2), round(z, 2)])
+                samples.append([round(x, 2), round(y, 2), round(pictured(x, y, z), 2)])
                 break
         if z <= ground and t > 0.12:
             z = ground
             result = "safe"
             break
         if step % SAMPLE_EVERY == 0:
-            samples.append([round(x, 2), round(y, 2), round(max(z, ground), 2)])
+            samples.append([round(x, 2), round(y, 2), round(pictured(x, y, max(z, ground)), 2)])
     if result != "chains":
-        z = ground_height(hole, x, y)
+        z = ground_height(hole, x, y, scale=scale)
         landing = zone(hole, x, y)
         if landing in ("water", "ob"):
             result = landing
-        samples.append([round(x, 2), round(y, 2), round(z, 2)])
+        samples.append([round(x, 2), round(y, 2), round(pictured(x, y, z), 2)])
     return {
         "samples": samples,
         "events": events,
