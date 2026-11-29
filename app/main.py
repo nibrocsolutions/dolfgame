@@ -7,7 +7,7 @@ from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
 from app.config import settings
-from app.database import Base, engine
+from app.database import Base, engine, ensure_round_courses
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -41,6 +41,7 @@ def admin_html() -> str:
 async def lifespan(_: FastAPI):
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     Base.metadata.create_all(bind=engine)
+    ensure_round_courses()
     yield
 
 

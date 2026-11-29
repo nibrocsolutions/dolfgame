@@ -473,13 +473,20 @@ async function loadHome() {
   renderHome();
 }
 
-function renderName() {
+async function renderName() {
   screen = "name";
   document.body.classList.remove("playing");
   closeSocket();
+  let courses = [];
+  try {
+    courses = await api("/api/courses");
+  } catch (error) {
+    courses = [];
+  }
+  const eyebrow = courses.length ? courses.map((course) => course.name).join(" · ") : "Pine Bend";
   app.innerHTML = `
     <section class="home gate">
-      <p class="eyebrow">Pine Bend</p>
+      <p class="eyebrow">${esc(eyebrow)}</p>
       <h1>Chainline</h1>
       <p class="lede">Eighteen holes. Pick a disc. Aim. Throw.</p>
       <p class="grip">(Grip it and Rip it!)</p>
@@ -518,13 +525,14 @@ function renderHome() {
   stopWind();
   const player = home.player;
   const active = home.active;
+  const courses = home.courses && home.courses.length ? home.courses : [home.course];
   const best = player.best_label || "—";
   const molds = home.bag.map((disc) => `
     <span class="mold"><i class="swatch" style="background:${esc(disc.color)}"></i>${esc(disc.name)} <span class="brand">${esc(disc.brand)}</span></span>
   `).join("");
   app.innerHTML = `
     <section class="home">
-      <p class="eyebrow">${esc(home.course.name)} · Par ${home.course.par}</p>
+      <p class="eyebrow">${esc(courses.map((course) => course.name).join(" · "))}</p>
       <h1>Chainline</h1>
       <p class="lede">Eighteen holes, each one its own shape. Aim with the stick. Throw.</p>
       <p class="grip">(Grip it and Rip it!)</p>
@@ -536,8 +544,10 @@ function renderHome() {
           <div><strong>${player.aces}</strong><span>Aces</span></div>
         </div>
         <div class="stack" style="margin-top:14px">
-          <button class="primary" id="go" type="button">${active ? `Resume hole ${active.hole}` : "Tee off"}</button>
-          ${active ? `<button id="fresh" type="button">New round</button>` : ""}
+          ${active ? `<button class="primary" id="go" type="button">Resume hole ${active.hole} · ${esc(active.course || "")}</button>` : ""}
+          ${courses.map((course, index) => `
+            <button class="${active || index ? "" : "primary"}" type="button" data-course="${esc(course.id)}">${active ? "New round" : "Tee off"} · ${esc(course.name)}</button>
+          `).join("")}
           <button id="board" type="button">Leaderboard</button>
         </div>
       </div>
@@ -560,9 +570,11 @@ function renderHome() {
   app.querySelector("#board").addEventListener("click", () => {
     showLeaderboard().catch(() => {});
   });
-  app.querySelector("#go").addEventListener("click", () => startRound(false));
-  const fresh = app.querySelector("#fresh");
-  if (fresh) fresh.addEventListener("click", () => startRound(true));
+  const go = app.querySelector("#go");
+  if (go) go.addEventListener("click", () => startRound(false));
+  app.querySelectorAll("[data-course]").forEach((button) => {
+    button.addEventListener("click", () => startRound(Boolean(active), button.dataset.course));
+  });
   app.querySelector("#sound").addEventListener("click", () => {
     soundOn = !soundOn;
     localStorage.setItem(SOUND_KEY, soundOn ? "1" : "0");
@@ -581,7 +593,7 @@ function roundsTable(rounds) {
   if (!rounds.length) return `<p>No rounds yet.</p>`;
   const body = rounds.map((round) => `
     <tr class="pick" data-round="${round.id}" tabindex="0">
-      <td>${esc(when(round.created_at))}<span class="round-status">${esc(round.label)}</span></td>
+      <td>${esc(when(round.created_at))}<span class="round-status">${esc(round.course || "")}</span></td>
       <td class="num">${round.score == null ? "—" : round.score}</td>
       <td class="num">${esc(round.to_par_label || "—")}</td>
     </tr>`).join("");
@@ -649,7 +661,7 @@ function leaderboardTable(rounds) {
   const body = rounds.map((round) => `
     <tr class="pick" data-round="${round.round_id}" data-owner="${round.player_id}" tabindex="0">
       <td class="num">${round.place}</td>
-      <td>${esc(round.player)}<span class="round-status">${esc(when(round.created_at))}</span></td>
+      <td>${esc(round.player)}<span class="round-status">${esc(round.course || "")}</span><span class="round-status">${esc(when(round.created_at))}</span></td>
       <td class="num">${round.score}</td>
       <td class="num">${esc(round.to_par_label || "—")}</td>
     </tr>`).join("");
@@ -666,9 +678,10 @@ function leaderboardTable(rounds) {
 function aceLines(aces) {
   if (!aces.length) return "";
   const lines = aces.map((ace) => {
+    const where = ace.course ? ` at ${ace.course}` : "";
     const sentence = ace.hole_name
-      ? `${ace.player} aced ${ace.hole_name}.`
-      : `${ace.player} has an ace.`;
+      ? `${ace.player} aced ${ace.hole_name}${where}.`
+      : `${ace.player} has an ace${where}.`;
     if (!ace.round_id) return `<p>${esc(sentence)}</p>`;
     return `<button class="ace-line" type="button" data-round="${ace.round_id}" data-owner="${ace.player_id}">${esc(sentence)}</button>`;
   }).join("");
@@ -697,7 +710,7 @@ async function showLeaderboard() {
   }
   app.innerHTML = `
     <section class="home">
-      <p class="eyebrow">Pine Bend</p>
+      <p class="eyebrow">Saved rounds</p>
       <h1>Leaderboard</h1>
       <div class="card">
         ${leaderboardTable(body.rounds || [])}
@@ -744,7 +757,7 @@ async function showRoundCard(id, ownerId, returnTo, backLabel) {
     </tr>`).join("");
   app.innerHTML = `
     <section class="home">
-      <p class="eyebrow">${esc(body.player)} · ${esc(when(body.created_at))} · ${esc(body.label)}</p>
+      <p class="eyebrow">${esc(body.player)} · ${esc(body.course || "")} · ${esc(when(body.created_at))} · ${esc(body.label)}</p>
       <h1>${esc(body.to_par_label)}</h1>
       <div class="card">
         <p>${body.total_strokes} throws through ${body.holes_played} holes. Par ${body.par_total}.</p>
@@ -760,11 +773,13 @@ async function showRoundCard(id, ownerId, returnTo, backLabel) {
   app.querySelector("#back").addEventListener("click", returnTo);
 }
 
-async function startRound(fresh) {
+async function startRound(fresh, courseId) {
+  const payload = { player_id: playerId, fresh: Boolean(fresh) };
+  if (courseId) payload.course = courseId;
   const body = await api("/api/rounds", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ player_id: playerId, fresh }),
+    body: JSON.stringify(payload),
   });
   showPlay(body.round.id, body.view);
 }
@@ -787,6 +802,7 @@ function showPlay(id, firstView) {
     <section class="play">
       <header class="hud">
         <div>
+          <div class="hole-kicker" id="course-name"></div>
           <div class="hole-kicker" id="kicker"></div>
           <div class="hole-name" id="hole-name"></div>
           <div class="meta" id="meta"></div>
@@ -944,6 +960,8 @@ function paintHud() {
   const hole = view.hole;
   const kicker = app.querySelector("#kicker");
   if (!kicker) return;
+  const courseName = app.querySelector("#course-name");
+  if (courseName) courseName.textContent = view.course ? view.course.name : "";
   kicker.textContent = `Hole ${hole.number} · Par ${hole.par} · ${hole.length_ft} ft`;
   app.querySelector("#hole-name").textContent = hole.name;
   const target = view.status === "playing" ? `${view.distance_ft} ft to the basket` : view.score_name;
@@ -1204,7 +1222,7 @@ function cardSheet(canSave) {
   return `
     <div class="sheet card-sheet">
       <h2>${esc(view.to_par_label)}</h2>
-      <p>${view.total_strokes} throws through ${view.scores.length} holes. Par ${view.par_total}.</p>
+      <p>${esc(view.course ? view.course.name : "")}. ${view.total_strokes} throws through ${view.scores.length} holes. Par ${view.par_total}.</p>
       <div class="sheet-scroll">
         <table class="card-table">
           <thead><tr><th>#</th><th>Hole</th><th class="num">Par</th><th class="num">You</th></tr></thead>
@@ -1250,12 +1268,15 @@ function draw() {
   const hole = view.hole;
   const thrown = flightPoint();
   const cam = lookAt(hole, cameraStand(), w, h);
-  paintSky(ctx, w, h, cam.horizon);
+  paintSky(ctx, w, h, cam.horizon, hole);
   paintGround(ctx, cam, hole);
   const scenery = hole.trees.map((tree) => {
     const foot = cam.project(tree[0], tree[1], groundAt(hole, tree[0], tree[1]));
     return { kind: "pine", tree, foot };
-  }).concat((hole.bushes || []).map((bush) => {
+  }).concat((hole.rocks || []).map((rock) => {
+    const foot = cam.project(rock[0], rock[1], groundAt(hole, rock[0], rock[1]));
+    return { kind: "rock", rock, foot };
+  })).concat((hole.bushes || []).map((bush) => {
     const foot = cam.project(bush[0], bush[1], groundAt(hole, bush[0], bush[1]));
     return { kind: "bush", bush, foot };
   })).filter((item) => !item.foot.behind).sort((a, b) => b.foot.depth - a.foot.depth);
@@ -1263,6 +1284,7 @@ function draw() {
   const basketPoint = cam.project(hole.basket[0], hole.basket[1], basketGround);
   const drawOne = (item) => {
     if (item.kind === "pine") drawPine(ctx, item.foot, item.tree);
+    else if (item.kind === "rock") drawRock(ctx, item.foot, item.rock);
     else drawBush(ctx, item.foot, item.bush);
   };
   scenery.filter((item) => item.foot.depth > basketPoint.depth + 0.4).forEach(drawOne);
@@ -1353,7 +1375,7 @@ function contourAt(hole, x, y) {
   const teeD = Math.hypot(x - hole.tee[0], y - hole.tee[1]);
   const fade = Math.min(Math.max(0, (basketD - 16) / 22), Math.max(0, (teeD - 18) / 24), 1);
   const roll = Math.sin(x * 0.05 + number) * 0.9 + Math.cos(y * 0.034 + number * 0.4) * 0.7;
-  return roll * fade;
+  return roll * fade * (hole.relief || 1);
 }
 
 function groundAt(hole, x, y) {
@@ -1371,13 +1393,42 @@ function groundAt(hole, x, y) {
   return height;
 }
 
-function paintSky(ctx, width, height, horizon) {
+function paintSky(ctx, width, height, horizon, hole) {
+  const mountain = hole && hole.terrain === "mountain";
   const sky = ctx.createLinearGradient(0, 0, 0, horizon + 30);
-  sky.addColorStop(0, "#7eb6e0");
-  sky.addColorStop(0.72, "#d5ecf8");
-  sky.addColorStop(1, "#e7f0d4");
+  if (mountain) {
+    sky.addColorStop(0, "#6d92c6");
+    sky.addColorStop(0.62, "#d7e6f4");
+    sky.addColorStop(1, "#efe4d2");
+  } else {
+    sky.addColorStop(0, "#7eb6e0");
+    sky.addColorStop(0.72, "#d5ecf8");
+    sky.addColorStop(1, "#e7f0d4");
+  }
   ctx.fillStyle = sky;
   ctx.fillRect(0, 0, width, height);
+  if (!mountain) return;
+  ctx.beginPath();
+  ctx.moveTo(0, horizon + 16);
+  [0.06, 0.2, 0.34, 0.48, 0.63, 0.78, 0.93].forEach((t, index) => {
+    ctx.lineTo(width * t, horizon - (16 + (index % 3) * 12));
+    ctx.lineTo(Math.min(width, width * t + width * 0.07), horizon + 8);
+  });
+  ctx.lineTo(width, horizon + 16);
+  ctx.closePath();
+  ctx.fillStyle = "#c5d0dc";
+  ctx.fill();
+  ctx.fillStyle = "#f7f9fc";
+  [0.2, 0.48, 0.78].forEach((t, index) => {
+    const x = width * t;
+    const peak = horizon - (16 + (index === 1 ? 24 : 12));
+    ctx.beginPath();
+    ctx.moveTo(x - 10, peak + 14);
+    ctx.lineTo(x, peak + 1);
+    ctx.lineTo(x + 10, peak + 14);
+    ctx.closePath();
+    ctx.fill();
+  });
 }
 
 function paintGround(ctx, cam, hole) {
@@ -1417,15 +1468,23 @@ function groundColor(hole, x, y, depth, lateral, cam) {
     if (!inWater(hole, nearer.x, nearer.y)) return "#d7f4f8";
     return ((Math.floor(x / 3) + Math.floor(y / 2)) % 2) ? "#1787aa" : "#136f90";
   }
-  if (hole.ob.some((poly) => pointInPoly(x, y, poly))) return "#c6a56a";
+  if (hole.ob.some((poly) => pointInPoly(x, y, poly))) return hole.terrain === "mountain" ? "#b7a394" : "#c6a56a";
   const straw = hole.trees.some((tree) => Math.hypot(x - tree[0], y - tree[1]) < 2.2);
   const fair = hole.fairway.some((poly) => pointInPoly(x, y, poly));
-  if (straw && !fair) return (Math.floor(x + y) % 2) ? "#c4a15a" : "#a8843e";
   const dx = hole.basket[0] - hole.tee[0];
   const dy = hole.basket[1] - hole.tee[1];
   const span = dx * dx + dy * dy || 1;
   const along = Math.max(0, Math.min(1, ((x - hole.tee[0]) * dx + (y - hole.tee[1]) * dy) / span));
   const extra = groundAt(hole, x, y) - (hole.elevation || 0) * along;
+  if (hole.terrain === "mountain") {
+    const height = groundAt(hole, x, y);
+    if (height > 10) return (Math.floor((x + y) / 6) % 2) ? "#f4f7fb" : "#e4eaf1";
+    if (fair && height > 6) return (Math.floor(y / 5) % 2) ? "#b7c48a" : "#a7b67a";
+    if (fair) return (Math.floor(y / 5) % 2) ? "#7ea15a" : "#6d914c";
+    if (extra > 1.2) return (Math.floor((x + y) / 7) % 2) ? "#9a8f86" : "#857b72";
+    return (Math.floor((x + y) / 7) % 2) ? "#6d7a62" : "#5c6a54";
+  }
+  if (straw && !fair) return (Math.floor(x + y) % 2) ? "#c4a15a" : "#a8843e";
   if (fair && extra > 0.7) return (Math.floor(y / 5) % 2) ? "#8fbe62" : "#7eae52";
   if (fair && extra < -0.55) return (Math.floor(y / 5) % 2) ? "#2f8a40" : "#267838";
   if (fair) return (Math.floor(y / 5) % 2) ? "#4eae55" : "#3d9846";
@@ -1463,6 +1522,19 @@ function markBasket(ctx, cam, hole, point, width) {
   const label = onLeft ? "‹ Basket" : "Basket ›";
   const x = onLeft ? 12 : width - 12 - ctx.measureText(label).width;
   ctx.fillText(label, x, cam.horizon + 22);
+}
+
+function drawRock(ctx, foot, rock) {
+  if (foot.depth < 1.1 || foot.depth > 160) return;
+  const width = Math.max(6, (rock[2] || 1.2) * foot.scale * 1.35);
+  ctx.fillStyle = "#8a837c";
+  ctx.beginPath();
+  ctx.ellipse(foot.x, foot.y - width * 0.18, width * 0.7, width * 0.36, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = "#6d665f";
+  ctx.beginPath();
+  ctx.ellipse(foot.x + width * 0.12, foot.y - width * 0.34, width * 0.4, width * 0.26, 0, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawBush(ctx, foot, bush) {

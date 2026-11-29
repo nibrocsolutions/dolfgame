@@ -71,6 +71,34 @@ def test_inside_three_feet_is_a_gimmie(monkeypatch):
     assert state["last_throw"]["events"][-1] == {"t": 0.4, "kind": "chains"}
 
 
+def test_stone_crown_climbs():
+    from app.course import HOLES, all_courses
+
+    crown = all_courses()["stone-crown"]
+    holes = crown["holes"]
+    assert crown["terrain"] == "mountain"
+    assert crown["par"] == sum(hole["par"] for hole in holes)
+    assert len(holes) == 18
+    assert {hole["name"] for hole in holes}.isdisjoint({hole["name"] for hole in HOLES})
+    assert max(hole["elevation"] for hole in holes) >= 12
+    assert min(hole["elevation"] for hole in holes) <= -8
+    for hole in holes:
+        assert hole["terrain"] == "mountain"
+        assert hole["hills"]
+        assert max(rise for _x, _y, rise, _radius in hole["hills"]) >= 2
+        assert hole["rocks"]
+        if hole["par"] == 3:
+            assert 40 <= hole["length"] <= 140
+        elif hole["par"] == 4:
+            assert 140 <= hole["length"] <= 230
+        else:
+            assert 210 <= hole["length"] <= 320
+    state = new_round(2, "stone-crown")
+    assert state["course"] == "stone-crown"
+    assert public_view(state)["course"]["name"] == "Stone Crown"
+    assert public_view(state)["hole"]["name"] == holes[0]["name"]
+
+
 def test_every_hole_has_bushes_and_a_hill():
     for hole in HOLES:
         assert len(hole["bushes"]) >= 2

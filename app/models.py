@@ -33,5 +33,6 @@ class Round(Base):
     status: Mapped[str] = mapped_column(String(16), default="playing")
     score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     to_par: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    course: Mapped[str] = mapped_column(String(32), default="pine-bend")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

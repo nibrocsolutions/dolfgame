@@ -9,7 +9,7 @@ import json
 import math
 import random
 
-from app.course import HOLES, PAR_TOTAL, feet, hole_by_index
+from app.course import course_by_id, feet
 from app.discs import DISCS, RELEASES
 from app.flight import simulate, stick_power
 
@@ -18,8 +18,17 @@ PICKUP_OVER = 4
 GIMMIE_METERS = 3 / 3.280839895
 
 
-def new_round(seed: int) -> dict:
-    hole = HOLES[0]
+def _course(state: dict) -> dict:
+    return course_by_id(state.get("course"))
+
+
+def _holes(state: dict) -> tuple:
+    return _course(state)["holes"]
+
+
+def new_round(seed: int, course_id: str | None = None) -> dict:
+    course = course_by_id(course_id)
+    hole = course["holes"][0]
     return {
         "status": "playing",
         "hole": 0,
@@ -37,6 +46,7 @@ def new_round(seed: int) -> dict:
         "birdies": 0,
         "seed": int(seed) % (2**31 - 1) or 1,
         "throw_lock": 0.0,
+        "course": course["id"],
     }
 
 
@@ -65,7 +75,7 @@ def score_name(strokes: int, par: int, picked: bool) -> str:
 
 def to_par(state: dict) -> int:
     done = len(state["scores"])
-    return sum(state["scores"]) - sum(hole["par"] for hole in HOLES[:done])
+    return sum(state["scores"]) - sum(hole["par"] for hole in _holes(state)[:done])
 
 
 def step(state: dict, cmd: object, dt: float) -> None:
@@ -92,7 +102,8 @@ def step(state: dict, cmd: object, dt: float) -> None:
 def advance(state: dict) -> None:
     if state.get("status") != "holed":
         return
-    if state["hole"] >= len(HOLES) - 1:
+    holes = _holes(state)
+    if state["hole"] >= len(holes) - 1:
         state["status"] = "finished"
         diff = to_par(state)
         state["score_name"] = "Round"
@@ -100,7 +111,7 @@ def advance(state: dict) -> None:
         state["last_throw"] = None
         return
     state["hole"] += 1
-    hole = hole_by_index(state["hole"])
+    hole = holes[state["hole"]]
     state["lie"] = [hole["tee"][0], hole["tee"][1]]
     state["strokes"] = 0
     state["status"] = "playing"
@@ -111,7 +122,7 @@ def advance(state: dict) -> None:
 
 
 def _throw(state: dict, cmd: dict) -> None:
-    hole = hole_by_index(state["hole"])
+    hole = _holes(state)[state["hole"]]
     disc = DISCS[state["disc_id"]]
     release = state["release"]
     lie_x, lie_y = float(state["lie"][0]), float(state["lie"][1])
@@ -213,7 +224,8 @@ def format_to_par(diff: int) -> str:
 
 
 def public_view(state: dict) -> dict:
-    hole = hole_by_index(int(state["hole"]))
+    course = _course(state)
+    hole = course["holes"][int(state["hole"])]
     disc = DISCS[state["disc_id"]]
     lie = state["lie"]
     basket = hole["basket"]
@@ -222,15 +234,21 @@ def public_view(state: dict) -> dict:
     wind_mps = math.hypot(wind[0], wind[1])
     return {
         "status": state["status"],
+        "course": {
+            "id": course["id"],
+            "name": course["name"],
+            "terrain": course["terrain"],
+            "par": course["par"],
+        },
         "hole_index": state["hole"],
-        "hole": _hole_public(hole),
+        "hole": _hole_public(hole, course["terrain"]),
         "lie": lie,
         "strokes": state["strokes"],
         "scores": list(state["scores"]),
         "to_par": to_par(state),
         "to_par_label": format_to_par(to_par(state)),
         "total_strokes": sum(state["scores"]),
-        "par_total": PAR_TOTAL,
+        "par_total": course["par"],
         "disc": disc.public(),
         "bag": [item.public() for item in DISCS.values()],
         "release": state["release"],
@@ -248,7 +266,7 @@ def public_view(state: dict) -> dict:
     }
 
 
-def _hole_public(hole: dict) -> dict:
+def _hole_public(hole: dict, terrain: str) -> dict:
     elevation = float(hole["elevation"])
     if elevation > 1:
         hill = f"Uphill {round(elevation)} m"
@@ -277,13 +295,16 @@ def _hole_public(hole: dict) -> dict:
         "look_bias": float(hole.get("look_bias") or 0.0),
         "bushes": [list(bush) for bush in hole.get("bushes") or ()],
         "hills": [list(hill_row) for hill_row in hole.get("hills") or ()],
+        "rocks": [list(rock) for rock in hole.get("rocks") or ()],
+        "terrain": hole.get("terrain") or terrain,
+        "relief": float(hole.get("relief") or 1.0),
     }
 
 
 def _card(state: dict) -> list[dict]:
     scores = state["scores"]
     rows = []
-    for index, hole in enumerate(HOLES):
+    for index, hole in enumerate(_holes(state)):
         rows.append(
             {
                 "number": hole["number"],

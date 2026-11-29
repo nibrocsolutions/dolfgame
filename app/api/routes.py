@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
-from app.course import COURSE_NAME, PAR_TOTAL, hole_by_index
+from app.course import COURSE_NAME, all_courses, course_by_id
 from app.database import SessionLocal, get_db
 from app.discs import BAG, DISCS
 from app.game import dump_state, format_to_par, new_round, public_view, step, to_par
@@ -36,6 +36,7 @@ class PlayerPatch(BaseModel):
 class RoundIn(BaseModel):
     player_id: int
     fresh: bool = False
+    course: str | None = None
 
 
 def _clean_name(name: str) -> str:
@@ -139,6 +140,22 @@ def _round_label(status: str) -> str:
     return "Round"
 
 
+def _course_out(course: dict) -> dict:
+    return {
+        "id": course["id"],
+        "name": course["name"],
+        "terrain": course["terrain"],
+        "holes": len(course["holes"]),
+        "par": course["par"],
+    }
+
+
+def _round_course(record: Round, state: dict | None = None) -> dict:
+    if state is None:
+        state = _round_state(record) or {}
+    return course_by_id(state.get("course") or record.course)
+
+
 def _round_line(record: Round) -> dict:
     holes = 0
     score = record.score
@@ -154,10 +171,13 @@ def _round_line(record: Round) -> dict:
                 to_par_value = to_par(state)
     except (TypeError, ValueError, json.JSONDecodeError):
         holes = 0
+    course = _round_course(record)
     return {
         "id": record.id,
         "status": record.status,
         "label": _round_label(record.status),
+        "course": course["name"],
+        "course_id": course["id"],
         "holes": holes,
         "score": score,
         "to_par": to_par_value,
@@ -170,11 +190,14 @@ def _round_line(record: Round) -> dict:
 def _summary(record: Round) -> dict:
     state = _load(record)
     hole = state["hole"]
+    view = public_view(state)
     return {
         "id": record.id,
         "status": state["status"],
+        "course": view["course"]["name"],
+        "course_id": view["course"]["id"],
         "hole": hole + 1,
-        "hole_name": public_view(state)["hole"]["name"],
+        "hole_name": view["hole"]["name"],
         "strokes": int(state["strokes"]),
         "to_par": to_par(state),
         "to_par_label": format_to_par(to_par(state)),
@@ -243,6 +266,11 @@ def delete_player(player_id: int, db: Session = Depends(get_db)) -> dict:
     return {"ok": True}
 
 
+@router.get("/courses")
+def list_courses() -> list[dict]:
+    return [_course_out(course) for course in all_courses().values()]
+
+
 @router.get("/home")
 def home(player_id: int, db: Session = Depends(get_db)) -> dict:
     player = _player(db, player_id)
@@ -255,7 +283,8 @@ def home(player_id: int, db: Session = Depends(get_db)) -> dict:
     )
     return {
         "player": _player_out(player),
-        "course": {"name": COURSE_NAME, "holes": 18, "par": PAR_TOTAL},
+        "course": _course_out(course_by_id("pine-bend")),
+        "courses": [_course_out(course) for course in all_courses().values()],
         "bag": [disc.public() for disc in BAG],
         "active": _summary(active) if active else None,
     }
@@ -272,11 +301,20 @@ def start_round(body: RoundIn, db: Session = Depends(get_db)) -> dict:
         )
         if active is not None:
             return {"round": _summary(active), "view": public_view(_load(active)), "resumed": True}
+    course_id = body.course or "pine-bend"
+    if course_id not in all_courses():
+        raise HTTPException(status_code=400, detail="That course is not on the card.")
     for old in db.scalars(select(Round).where(Round.player_id == player.id, Round.status.in_(("playing", "holed", "finished")))).all():
         old.status = "abandoned"
     seed = random_seed()
-    state = new_round(seed)
-    record = Round(player_id=player.id, seed=state["seed"], state_json=dump_state(state), status="playing")
+    state = new_round(seed, course_id)
+    record = Round(
+        player_id=player.id,
+        seed=state["seed"],
+        state_json=dump_state(state),
+        status="playing",
+        course=state["course"],
+    )
     db.add(record)
     db.commit()
     db.refresh(record)
@@ -309,11 +347,14 @@ def leaderboard(db: Session = Depends(get_db)) -> dict:
         for record in saved:
             if record.score is None:
                 continue
+            played = _round_course(record)
             rounds.append(
                 {
                     "round_id": record.id,
                     "player_id": player.id,
                     "player": player.name,
+                    "course": played["name"],
+                    "course_id": played["id"],
                     "score": record.score,
                     "to_par": record.to_par,
                     "to_par_label": None if record.to_par is None else format_to_par(record.to_par),
@@ -321,7 +362,9 @@ def leaderboard(db: Session = Depends(get_db)) -> dict:
                 }
             )
             for index in _ace_holes(_round_state(record)):
-                hole = hole_by_index(index)
+                if index >= len(played["holes"]):
+                    continue
+                hole = played["holes"][index]
                 named = True
                 aces.append(
                     {
@@ -330,9 +373,11 @@ def leaderboard(db: Session = Depends(get_db)) -> dict:
                         "round_id": record.id,
                         "hole": hole["number"],
                         "hole_name": hole["name"],
+                        "course": played["name"],
                     }
                 )
         if player.aces and not named:
+            played = _round_course(saved[0]) if saved else None
             aces.append(
                 {
                     "player_id": player.id,
@@ -340,6 +385,7 @@ def leaderboard(db: Session = Depends(get_db)) -> dict:
                     "round_id": saved[0].id if saved else None,
                     "hole": None,
                     "hole_name": "",
+                    "course": played["name"] if played else "",
                 }
             )
     db.commit()
@@ -378,6 +424,8 @@ def round_card(round_id: int, player_id: int, db: Session = Depends(get_db)) -> 
         "id": record.id,
         "player_id": player.id,
         "player": player.name,
+        "course": view["course"]["name"],
+        "course_id": view["course"]["id"],
         "status": record.status,
         "label": _round_label(record.status),
         "created_at": _as_iso(record.created_at),
@@ -463,18 +511,19 @@ def _active_label(record: Round) -> dict | None:
         return None
     try:
         state = _load(record)
-        hole = hole_by_index(int(state["hole"]))
+        hole = _round_course(record, state)["holes"][int(state["hole"])]
     except (KeyError, TypeError, ValueError, IndexError, json.JSONDecodeError):
         return {"status": record.status, "hole": None, "hole_name": "", "label": "Round needs a look"}
     number = int(hole["number"])
     name = str(hole["name"])
+    course_name = _round_course(record, state)["name"]
     status = str(state.get("status") or record.status)
     if status == "holed":
-        label = f"Holed out · {name}"
+        label = f"Holed out · {name} · {course_name}"
     elif status == "finished":
-        label = f"Card ready · {name}"
+        label = f"Card ready · {name} · {course_name}"
     else:
-        label = f"Hole {number} · {name}"
+        label = f"Hole {number} · {name} · {course_name}"
     return {"status": status, "hole": number, "hole_name": name, "label": label}
 
 
@@ -543,6 +592,7 @@ def _export_payload(db: Session) -> dict:
                 "seed": record.seed,
                 "state_json": record.state_json,
                 "status": record.status,
+                "course": record.course or "pine-bend",
                 "score": record.score,
                 "to_par": record.to_par,
                 "created_at": _as_iso(record.created_at),
@@ -649,7 +699,11 @@ def _import_backup(db: Session, body: dict) -> dict:
         status = item.get("status") or state["status"]
         if status not in ROUND_STATUSES:
             raise HTTPException(status_code=400, detail="A round in that file is missing its card.")
+        course_id = item.get("course") or state.get("course") or "pine-bend"
+        if not isinstance(course_id, str) or course_id not in all_courses():
+            raise HTTPException(status_code=400, detail="A round names a course this game does not have.")
         state["status"] = status
+        state["course"] = course_id
         created = _parse_time(item.get("created_at"), now)
         rounds.append(
             {
@@ -658,6 +712,7 @@ def _import_backup(db: Session, body: dict) -> dict:
                 "seed": int(state["seed"]),
                 "state_json": dump_state(state),
                 "status": status,
+                "course": course_id,
                 "score": _as_optional_int(item.get("score"), "A card", maximum=200),
                 "to_par": _as_optional_int(item.get("to_par"), "A card", minimum=-80, maximum=200),
                 "created_at": created,

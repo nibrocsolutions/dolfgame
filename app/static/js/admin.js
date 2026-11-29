@@ -69,7 +69,7 @@ function roundsTable(list) {
   if (!list.length) return `<p>No rounds yet.</p>`;
   const body = list.map((round) => `
     <tr class="pick" data-round="${round.id}" tabindex="0">
-      <td>${esc(when(round.created_at))}</td>
+      <td>${esc(when(round.created_at))}<span class="round-status">${esc(round.course || "")}</span></td>
       <td>${esc(round.label)}</td>
       <td class="num">${round.holes}</td>
       <td class="num">${round.score == null ? "—" : round.score}</td>
@@ -173,7 +173,7 @@ async function showCard(playerId, roundId, name) {
       <td class="num">${row.score == null ? "" : row.score}</td>
     </tr>`).join("");
   detail.innerHTML = `
-    <p class="eyebrow">${esc(when(body.created_at))} · ${esc(body.label)}</p>
+    <p class="eyebrow">${esc(body.course || "")} · ${esc(when(body.created_at))} · ${esc(body.label)}</p>
     <h2>${esc(body.to_par_label)} · ${esc(name)}</h2>
     <p>${body.total_strokes} throws through ${body.holes_played} holes. Par ${body.par_total}.</p>
     <div class="table-scroll">
